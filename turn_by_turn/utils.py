@@ -35,21 +35,17 @@ def generate_average_tbtdata(tbtdata: TbtData) -> TbtData:
         A new TbtData object with the averaged matrices.
     """
     data = tbtdata.matrices
-    bpm_names = data[0].X.index
-    datatype = tbtdata.matrices[0].__class__
-
-    new_matrices = [
-        datatype(  # datatype is directly the class to load data into
-            **{  # for each field in the datatype, load the corresponding matrix
-                field: pd.DataFrame(
-                    index=bpm_names,
-                    data=get_averaged_data(bpm_names, data, field, tbtdata.nturns),
-                    dtype=float,
-                )
-                for field in datatype.fieldnames()
-            }
+    datatype = type(data[0])
+    averaged = {}
+    for field in datatype.fieldnames():
+        # Single-plane BPMs (e.g. in the SPS) give each plane its own index.
+        bpm_names = data[0][field].index
+        averaged[field] = pd.DataFrame(
+            index=bpm_names,
+            data=get_averaged_data(bpm_names, data, field, tbtdata.nturns),
+            dtype=float,
         )
-    ]
+    new_matrices = [datatype(**averaged)]
     return TbtData(new_matrices, bunch_ids=[1], nturns=tbtdata.nturns, meta=tbtdata.meta.copy())
 
 

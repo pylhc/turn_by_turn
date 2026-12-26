@@ -94,6 +94,29 @@ def test_add_noise_raises_on_both_arguments():
         _ = add_noise(array, noise=5, sigma=1)
 
 
+def test_average_tbtdata_with_single_plane_bpms():
+    data = TbtData(
+        matrices=[
+            TransverseData(
+                X=pd.DataFrame([[1, 2]], index=["BPH"]),
+                Y=pd.DataFrame([[3, 4], [5, 6]], index=["BPV1", "BPV2"]),
+            ),
+            TransverseData(
+                X=pd.DataFrame([[3, 4]], index=["BPH"]),
+                Y=pd.DataFrame([[11, 12], [9, 10]], index=["BPV2", "BPV1"]),
+            ),
+        ],
+        nturns=2,
+    )
+
+    averaged = generate_average_tbtdata(data).matrices[0]
+
+    pd.testing.assert_frame_equal(averaged.X, pd.DataFrame([[2.0, 3.0]], index=["BPH"]))
+    pd.testing.assert_frame_equal(
+        averaged.Y, pd.DataFrame([[6.0, 7.0], [8.0, 9.0]], index=["BPV1", "BPV2"])
+    )
+
+
 def test_compare_average_tbtdata():
     npart = 10
     rng = np.random.default_rng()
