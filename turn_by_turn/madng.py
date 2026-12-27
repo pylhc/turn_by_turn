@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from turn_by_turn.structures import TbtData, TransverseData
+from turn_by_turn.utils import _align_bpms
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -200,7 +201,10 @@ def write_tbt(output_path: str | Path, tbt_data: TbtData) -> None:
     for particle_id, transverse_data in zip(tbt_data.bunch_ids, tbt_data.matrices):
         for plane in planes:
             # Create a dataframe for the current plane and particle
-            particle_df: pd.DataFrame = transverse_data[plane.upper()].copy()
+            field = plane.upper()
+            particle_df = _align_bpms(
+                transverse_data[field], transverse_data.X.index, field, for_export=True
+            ).copy()
 
             # Create the name column from the index
             particle_df.index.name = NAME

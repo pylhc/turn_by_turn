@@ -28,6 +28,10 @@ def generate_average_tbtdata(tbtdata: TbtData) -> TbtData:
     Takes a ``TbtData`` object and returns another containing the averaged matrices over all
     bunches/particles at all used BPMs.
 
+    Each field includes all its BPMs in first-seen order, using X order for matching
+    sets of unique names. Each turn is averaged over the bunches with a measurement
+    at that BPM. Missing BPMs, missing turns and NaNs do not contribute to the mean.
+
     Args:
         tbtdata (TbtData): input TbtData object from measurements.
 
@@ -35,33 +39,56 @@ def generate_average_tbtdata(tbtdata: TbtData) -> TbtData:
         A new TbtData object with the averaged matrices.
     """
     data = tbtdata.matrices
-    bpm_names = data[0].X.index
-    datatype = tbtdata.matrices[0].__class__
-
-    new_matrices = [
-        datatype(  # datatype is directly the class to load data into
-            **{  # for each field in the datatype, load the corresponding matrix
-                field: pd.DataFrame(
-                    index=bpm_names,
-                    data=get_averaged_data(bpm_names, data, field, tbtdata.nturns),
-                    dtype=float,
-                )
-                for field in datatype.fieldnames()
-            }
+    datatype = type(data[0])
+    averaged = {}
+    for field in datatype.fieldnames():
+        bpm_names = data[0][field].index
+        for bunch in data[1:]:
+            bpm_names = bpm_names.union(bunch[field].index, sort=False)
+        if field != "X":
+            x_names = averaged["X"].index
+            if x_names.is_unique and bpm_names.is_unique and set(x_names) == set(bpm_names):
+                bpm_names = x_names
+        averaged[field] = pd.DataFrame(
+            index=bpm_names,
+            data=get_averaged_data(bpm_names, data, field, tbtdata.nturns),
+            dtype=float,
         )
-    ]
+    new_matrices = [datatype(**averaged)]
     return TbtData(new_matrices, bunch_ids=[1], nturns=tbtdata.nturns, meta=tbtdata.meta.copy())
 
 
+def _align_bpms(
+    frame: pd.DataFrame, names: pd.Index, field: str, *, for_export: bool
+) -> pd.DataFrame:
+    """Match rows by name, allowing positional duplicates only for identical indices."""
+    if frame.index.equals(names):
+        return frame
+    if not names.is_unique or not frame.index.is_unique:
+        raise ValueError(f"Cannot align {field} with duplicate BPM names in different orders.")
+    if for_export:
+        missing = names.difference(frame.index, sort=False)
+        if len(missing):
+            raise ValueError(f"Missing {field} data for X BPMs: {missing.tolist()}")
+        if len(frame) > len(names):
+            if field == "X":
+                raise ValueError("All bunches must have the same X BPMs for a shared BPM list.")
+            LOGGER.warning(
+                "This format uses the X BPM list. Omitting Y-only BPMs: %s",
+                frame.index.difference(names, sort=False).tolist(),
+            )
+    return frame.reindex(names)
+
+
 def get_averaged_data(
-    bpm_names: Sequence[str], matrices: Sequence[TransverseData], plane: str, turns: int
+    bpm_names: Sequence[str], matrices: Sequence[DataType], plane: str, turns: int
 ) -> np.ndarray:
     """
     Average data from a given plane from the matrices of a ``TbtData``.
 
     Args:
         bpm_names (Sequence[str]): Names of the BPMs to average data for.
-        matrices (Sequence[TransverseData]): matrices from a ``TbtData`` object.
+        matrices (Sequence[DataType]): matrices from a ``TbtData`` object.
         plane (str): name of the given plane to average in.
         turns (int): number of turns in the provided data.
 
@@ -71,9 +98,10 @@ def get_averaged_data(
     bpm_data: np.ndarray = np.empty((len(bpm_names), len(matrices), turns))
     bpm_data.fill(np.nan)
 
-    for index, bpm in enumerate(bpm_names):
-        for i, _ in enumerate(matrices):
-            bpm_data[index, i, : len(matrices[i][plane].loc[bpm])] = matrices[i][plane].loc[bpm]
+    names = pd.Index(bpm_names)
+    for i, bunch in enumerate(matrices):
+        frame = _align_bpms(bunch[plane], names, plane, for_export=False)
+        bpm_data[:, i, : frame.shape[1]] = frame.to_numpy()
 
     return np.nanmean(bpm_data, axis=1)
 
@@ -90,13 +118,15 @@ def matrices_to_array(tbt_data: TbtData) -> np.ndarray:
         where the first dimension corresponds to planes (X=0, Y=1).
     """
     LOGGER.debug("Getting number of BPMs from the measurement data.")
-    n_bpms = tbt_data.matrices[0].X.index.size
+    names = tbt_data.matrices[0].X.index
+    n_bpms = names.size
     data = np.empty((2, n_bpms, tbt_data.nbunches, tbt_data.nturns), dtype=float)
 
     LOGGER.debug("Converting matrices data ")
-    for index in range(tbt_data.nbunches):
+    for index, bunch in enumerate(tbt_data.matrices):
         for plane in PLANES:
-            data[PLANE_TO_NUM[plane], :, index, :] = tbt_data.matrices[index][plane].to_numpy()
+            frame = _align_bpms(bunch[plane], names, plane, for_export=True)
+            data[PLANE_TO_NUM[plane], :, index, :] = frame.to_numpy()
     return data
 
 
