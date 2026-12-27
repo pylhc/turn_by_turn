@@ -141,6 +141,51 @@ def test_average_keeps_partially_shared_bpms() -> None:
     pd.testing.assert_frame_equal(averaged.Y, y)
 
 
+def test_average_includes_bpms_missing_from_some_bunches() -> None:
+    x = pd.DataFrame([[1.0, 2.0]], index=["A"])
+    y1 = pd.DataFrame([[3.0, 4.0], [5.0, np.nan]], index=["C", "A"])
+    y2 = pd.DataFrame([[7.0, 8.0], [9.0, 10.0]], index=["A", "B"])
+    data = TbtData([TransverseData(x, y1), TransverseData(x, y2)], nturns=2)
+
+    averaged = generate_average_tbtdata(data).matrices[0]
+
+    expected = pd.DataFrame([[3.0, 4.0], [6.0, 8.0], [9.0, 10.0]], index=["C", "A", "B"])
+    pd.testing.assert_frame_equal(averaged.Y, expected)
+
+
+@pytest.mark.parametrize("datatype", ["lhc", "madng"])
+def test_shared_bpm_writer_aligns_y(tmp_path: Path, caplog, datatype: str) -> None:
+    x = pd.DataFrame([[1.0, 2.0], [3.0, 4.0]], index=["A", "B"])
+    y = pd.DataFrame([[5.0, 6.0], [7.0, 8.0], [9.0, 10.0]], index=["C", "B", "A"])
+    data = TbtData([TransverseData(x, y), TransverseData(x * 2, y.iloc[::-1] * 2)], nturns=2)
+    path = tmp_path / "shared.sdds"
+
+    write_tbt(path, data, datatype=datatype)
+    loaded = read_tbt(path, datatype=datatype)
+
+    assert "Omitting Y-only BPMs: ['C']" in caplog.text
+    for before, after in zip(data.matrices, loaded.matrices, strict=True):
+        pd.testing.assert_frame_equal(after.X, before.X)
+        pd.testing.assert_frame_equal(after.Y, before.Y.loc[before.X.index])
+
+
+@pytest.mark.parametrize("datatype", ["lhc", "madng"])
+def test_shared_bpm_writer_rejects_missing_y(tmp_path: Path, datatype: str) -> None:
+    x = pd.DataFrame([[1.0], [2.0]], index=["A", "B"])
+    data = TbtData([TransverseData(x, x.loc[["B"]])], nturns=1)
+    with pytest.raises(ValueError, match="Missing Y data for X BPMs.*A"):
+        write_tbt(tmp_path / "missing.sdds", data, datatype=datatype)
+
+
+def test_average_duplicate_bpms_require_identical_order() -> None:
+    x = pd.DataFrame([[1.0], [2.0], [3.0]], index=["A", "A", "B"])
+    data = TbtData([TransverseData(x, x), TransverseData(x, x)], nturns=1)
+    pd.testing.assert_frame_equal(generate_average_tbtdata(data).matrices[0].Y, x)
+    data.matrices[1].Y = x.iloc[::-1]
+    with pytest.raises(ValueError, match="duplicate BPM names"):
+        generate_average_tbtdata(data)
+
+
 def test_compare_average_tbtdata():
     npart = 10
     rng = np.random.default_rng()
