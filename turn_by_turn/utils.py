@@ -36,10 +36,13 @@ def generate_average_tbtdata(tbtdata: TbtData) -> TbtData:
     """
     data = tbtdata.matrices
     datatype = type(data[0])
+    x_names = data[0].X.index
     averaged = {}
     for field in datatype.fieldnames():
-        # Single-plane BPMs (e.g. in the SPS) give each plane its own index.
         bpm_names = data[0][field].index
+        # LHC and MAD-NG pair rows by position. SPS planes can have different BPMs.
+        if x_names.is_unique and bpm_names.is_unique and set(x_names) == set(bpm_names):
+            bpm_names = x_names
         averaged[field] = pd.DataFrame(
             index=bpm_names,
             data=get_averaged_data(bpm_names, data, field, tbtdata.nturns),

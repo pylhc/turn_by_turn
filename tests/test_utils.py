@@ -1,10 +1,11 @@
-from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from tests.test_lhc_and_general import compare_tbt, create_data
+from tests.test_lhc_and_general import INPUTS_DIR, compare_tbt, create_data
+from turn_by_turn import read_tbt, write_tbt
 from turn_by_turn.constants import PLANES
 from turn_by_turn.errors import ExclusiveArgumentsError
 from turn_by_turn.structures import TbtData, TransverseData
@@ -115,6 +116,29 @@ def test_average_tbtdata_with_single_plane_bpms():
     pd.testing.assert_frame_equal(
         averaged.Y, pd.DataFrame([[6.0, 7.0], [8.0, 9.0]], index=["BPV1", "BPV2"])
     )
+
+
+def test_average_preserves_shared_bpm_order_on_disk(tmp_path: Path) -> None:
+    data = read_tbt(INPUTS_DIR / "test_file.sdds")
+    original_y = data.matrices[0].Y
+    data.matrices[0].Y = original_y.iloc[::-1]
+
+    averaged = generate_average_tbtdata(data)
+    path = tmp_path / "average.sdds"
+    write_tbt(path, averaged)
+
+    pd.testing.assert_frame_equal(read_tbt(path).matrices[0].Y, original_y, check_exact=True)
+
+
+def test_average_keeps_partially_shared_bpms() -> None:
+    x = pd.DataFrame([[1.0], [2.0]], index=["BPH", "BPM"])
+    y = pd.DataFrame([[3.0], [4.0]], index=["BPM", "BPV"])
+    data = TbtData(matrices=[TransverseData(X=x, Y=y)], nturns=1)
+
+    averaged = generate_average_tbtdata(data).matrices[0]
+
+    pd.testing.assert_frame_equal(averaged.X, x)
+    pd.testing.assert_frame_equal(averaged.Y, y)
 
 
 def test_compare_average_tbtdata():
