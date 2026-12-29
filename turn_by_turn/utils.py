@@ -80,7 +80,10 @@ def get_averaged_data(
 
 def matrices_to_array(tbt_data: TbtData) -> np.ndarray:
     """
-    Convert  the matrices of a ``TbtData`` object to a numpy array.
+    Convert the matrices of a ``TbtData`` object to a numpy array.
+
+    The BPM axis follows the first bunch's X index. Repeated names are
+    supported only when the indices already agree across planes and bunches.
 
     Args:
         tbt_data (TbtData): ``TbtData`` object to convert the data from.
@@ -90,13 +93,35 @@ def matrices_to_array(tbt_data: TbtData) -> np.ndarray:
         where the first dimension corresponds to planes (X=0, Y=1).
     """
     LOGGER.debug("Getting number of BPMs from the measurement data.")
-    n_bpms = tbt_data.matrices[0].X.index.size
-    data = np.empty((2, n_bpms, tbt_data.nbunches, tbt_data.nturns), dtype=float)
+    if not tbt_data.matrices:
+        raise ValueError("Expected at least one bunch.")
+    bpm_names = tbt_data.matrices[0].X.index
+    turns = tbt_data.matrices[0].X.columns
+    shape = (len(bpm_names), tbt_data.nturns)
+    data = np.empty((2, len(bpm_names), tbt_data.nbunches, tbt_data.nturns), dtype=float)
 
     LOGGER.debug("Converting matrices data ")
     for index in range(tbt_data.nbunches):
         for plane in PLANES:
-            data[PLANE_TO_NUM[plane], :, index, :] = tbt_data.matrices[index][plane].to_numpy()
+            frame = tbt_data.matrices[index][plane]
+            if frame.shape != shape:
+                raise ValueError(
+                    f"Expected {shape} (BPMs, turns) for {plane} at bunch index {index}, "
+                    f"got {frame.shape}."
+                )
+            if not frame.columns.equals(turns):
+                if not (turns.is_unique and frame.columns.is_unique and turns.isin(frame.columns).all()):
+                    raise ValueError(f"Incompatible turn labels for {plane} at bunch index {index}.")
+                frame = frame.reindex(columns=turns)
+            if not frame.index.equals(bpm_names):
+                if not (
+                    bpm_names.is_unique
+                    and frame.index.is_unique
+                    and bpm_names.isin(frame.index).all()
+                ):
+                    raise ValueError(f"Incompatible BPM names for {plane} at bunch index {index}.")
+                frame = frame.reindex(bpm_names)
+            data[PLANE_TO_NUM[plane], :, index, :] = frame.to_numpy()
     return data
 
 
